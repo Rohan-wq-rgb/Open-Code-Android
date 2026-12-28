@@ -26,7 +26,7 @@ An Android Jetpack Compose port of [Open Code](https://github.com/Rohan-wq-rgb/O
 ## Building from GitHub
 
 ### Local Build (Android Studio / CLI)
-1. Clone this repository with **JDK 17+** and **Android SDK 36**.
+1. Clone this repository with **JDK 21+** and **Android SDK 36**.
 2. Generate a local `debug.keystore` (gitignored so keys are never committed):
    ```bash
    keytool -genkeypair -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
