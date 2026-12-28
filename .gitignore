@@ -1,19 +1,36 @@
 *.iml
-.gradle
-.kotlin
-/local.properties
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
-.DS_Store
-/build
+.gradle/
+.kotlin/
+.idea/
+/build/
+build/
+app/build/
 /captures
 .externalNativeBuild
 .cxx
 local.properties
+/local.properties
+.DS_Store
+Thumbs.db
+
+# Environment & secrets
 .env
+.env.*
+!.env.example
+
+# Keystores & signing material (never commit to GitHub)
+*.jks
+*.keystore
+*.p12
+*.pepk
 debug.keystore
+debug.keystore.base64
+my-upload-key.jks
+
+# Build outputs & tool artifacts
+*.apk
+*.aab
+.build-outputs/
+.aistudio/
 *-debug.log
+*.log

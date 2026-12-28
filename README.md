@@ -23,3 +23,25 @@ An Android Jetpack Compose port of [Open Code](https://github.com/Rohan-wq-rgb/O
 - Added `move_file()` tool, Python `zipfile` module + `zip`/`unzip` CLI, Java & Android SDK sandbox packages, and provider-aware `/compact` + welcome status card.
 - Fixed unsafe empty-clipboard reads and undersized icon touch targets.
 
+## Building from GitHub
+
+### Local Build (Android Studio / CLI)
+1. Clone this repository with **JDK 17+** and **Android SDK 36**.
+2. Generate a local `debug.keystore` (gitignored so keys are never committed):
+   ```bash
+   keytool -genkeypair -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+   ```
+3. Run tests and build the debug APK:
+   ```bash
+   ./gradlew :app:testDebugUnitTest :app:assembleDebug
+   ```
+
+### GitHub Actions CI & Releases
+- **Debug CI** (`.github/workflows/android-ci.yml`): Runs automatically on pushes/PRs to `main`/`master`, generates an ephemeral `debug.keystore` if missing, runs all unit/Robolectric tests, and uploads `app-debug.apk` as an artifact.
+- **Release APKs** (`.github/workflows/android-release.yml`): Push a tag like `v2.1.0` after adding these optional repository secrets:
+  - `KEYSTORE_BASE64`: Base64-encoded upload keystore (`my-upload-key.jks`)
+  - `STORE_PASSWORD`: Keystore password
+  - `KEY_PASSWORD`: Key password (alias: `upload`)
+  - `GOOGLE_SERVICES_JSON_BASE64` *(optional)*: Base64-encoded `app/google-services.json` for Firebase Cloud Sync & Google Sign-In.
+
+
