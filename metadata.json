@@ -1,0 +1,6 @@
+{
+  "name": "Open Code",
+  "description": "A private mobile coding assistant and terminal powered by your OpenRouter API key, with local workspace tools, sandbox terminal, GitHub reader, custom fallback brain, and searchable chat history.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

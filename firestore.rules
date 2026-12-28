@@ -1,0 +1,143 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.displayName is string && data.displayName.size() <= 120 &&
+             data.email is string && data.email.size() <= 200 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSyncedChat(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.ts is int && data.ts >= 0 && data.ts <= 9999999999999 &&
+             data.userCount is int && data.userCount >= 0 && data.userCount <= 10000 &&
+             data.messages is list && data.messages.size() <= 250 &&
+             (data.messages.size() == 0 || data.messages[0] is map) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSyncedPreferences(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.selectedModel is string && data.selectedModel.size() >= 1 && data.selectedModel.size() <= 120 &&
+             data.customModel is string && data.customModel.size() <= 200 &&
+             data.freeModelsOnly is bool &&
+             data.fontSizeSp is number && data.fontSizeSp >= 12.0 && data.fontSizeSp <= 24.0 &&
+             data.confirmWrites is bool &&
+             data.brainUrl is string && data.brainUrl.size() <= 300 &&
+             data.brainModel is string && data.brainModel.size() <= 120 &&
+             data.githubAllowedRepos is string && data.githubAllowedRepos.size() <= 500 &&
+             data.agentUrl is string && data.agentUrl.size() <= 300 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get, list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'email', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /chats/{chatId} {
+        allow get: if isOwner(userId) && isValidId(chatId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(chatId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'ts', 'userCount', 'messages', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'ts', 'userCount', 'messages', 'createdAt', 'updatedAt']) &&
+                         isValidSyncedChat(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(chatId) &&
+                         isValidSyncedChat(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'ts', 'userCount', 'messages', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(chatId);
+      }
+
+      match /settings/{settingId} {
+        allow get: if isOwner(userId) && isValidId(settingId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(settingId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'selectedModel', 'customModel', 'freeModelsOnly',
+                           'fontSizeSp', 'confirmWrites', 'brainUrl', 'brainModel',
+                           'githubAllowedRepos', 'agentUrl', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'selectedModel', 'customModel', 'freeModelsOnly',
+                           'fontSizeSp', 'confirmWrites', 'brainUrl', 'brainModel',
+                           'githubAllowedRepos', 'agentUrl', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidSyncedPreferences(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(settingId) &&
+                         isValidSyncedPreferences(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'selectedModel', 'customModel', 'freeModelsOnly',
+                           'fontSizeSp', 'confirmWrites', 'brainUrl', 'brainModel',
+                           'githubAllowedRepos', 'agentUrl', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(settingId);
+      }
+    }
+  }
+}

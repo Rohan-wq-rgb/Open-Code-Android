@@ -1,0 +1,79 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account metadata for Google Sign-In cloud sync.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "User display name from Google Sign-In." },
+        "email": { "type": "string", "description": "User email address (owner-only PII)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on last update." }
+      },
+      "required": ["userId", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "SyncedChat": {
+      "title": "SyncedChat",
+      "description": "Cloud-backed conversation history item belonging to a user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "title": { "type": "string", "description": "Conversation title (1..200 chars)." },
+        "ts": { "type": "integer", "description": "Client timestamp in epoch milliseconds when chat was last updated." },
+        "userCount": { "type": "integer", "description": "Number of user turns in this conversation." },
+        "messages": { "type": "array", "description": "Ordered list of conversation message maps." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on last update." }
+      },
+      "required": ["userId", "title", "ts", "userCount", "messages", "createdAt", "updatedAt"]
+    },
+    "SyncedPreferences": {
+      "title": "SyncedPreferences",
+      "description": "Cloud-backed non-secret user preferences (secrets stay device-encrypted).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "selectedModel": { "type": "string", "description": "Selected model preset ID or 'custom'." },
+        "customModel": { "type": "string", "description": "Custom OpenRouter model slug." },
+        "freeModelsOnly": { "type": "boolean", "description": "Whether paid models are blocked." },
+        "fontSizeSp": { "type": "number", "description": "Terminal/chat font size between 12 and 24 sp." },
+        "confirmWrites": { "type": "boolean", "description": "Whether file edits prompt for approval." },
+        "brainUrl": { "type": "string", "description": "Custom OpenAI-compatible fallback endpoint URL." },
+        "brainModel": { "type": "string", "description": "Custom fallback model identifier." },
+        "githubAllowedRepos": { "type": "string", "description": "Comma-separated GitHub repo allowlist." },
+        "agentUrl": { "type": "string", "description": "Remote agent server URL." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on last update." }
+      },
+      "required": [
+        "userId",
+        "selectedModel",
+        "customModel",
+        "freeModelsOnly",
+        "fontSizeSp",
+        "confirmWrites",
+        "brainUrl",
+        "brainModel",
+        "githubAllowedRepos",
+        "agentUrl",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile metadata."
+    },
+    "/users/{userId}/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/SyncedChat" },
+      "description": "User-scoped synced chat conversations."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SyncedPreferences" },
+      "description": "User-scoped synced non-secret app preferences."
+    }
+  }
+}

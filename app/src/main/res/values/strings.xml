@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Open Code</string>
+    <string name="cd_toggle_tools">Toggle tools panel</string>
+    <string name="cd_api_key_status">Configure OpenRouter API keys</string>
+    <string name="cd_attach_files">Attach files or images</string>
+    <string name="cd_send_message">Send message</string>
+    <string name="cd_stop_generation">Stop generation</string>
+    <string name="cd_delete_chat">Delete chat</string>
+    <string name="cd_remove_attachment">Remove attachment</string>
+    <string name="cd_close_dialog">Close dialog</string>
+    <string name="cd_decrease_font">Decrease text size</string>
+    <string name="cd_increase_font">Increase text size</string>
+    <string name="cd_copy_code">Copy code block</string>
+    <string name="cd_copy_prompt">Copy prompt</string>
+    <string name="cd_copy_response">Copy response</string>
+    <string name="cd_copy_terminal">Copy terminal output</string>
+    <string name="cd_toggle_key_visibility">Toggle key visibility</string>
+    <string name="cd_remove_key">Remove API key</string>
+    <string name="cd_cycle_permission_mode">Cycle permission mode</string>
+    <string name="cd_edit_memory">Edit CLAUDE.md project memory</string>
+    <string name="cd_account_backup">Account sign-in and data backup</string>
+    <string name="cd_ollama_setup">Configure Ollama Cloud or custom server</string>
+    <string name="cd_freemodel_setup">Configure FreeModel.in API key and model</string>
+</resources>

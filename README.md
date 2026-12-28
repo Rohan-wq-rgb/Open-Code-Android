@@ -1,11 +1,25 @@
-<div align="center">
+# Open Code (Android) — v2.1.0
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+An Android Jetpack Compose port of [Open Code](https://github.com/Rohan-wq-rgb/Open-code), adapted so you can paste your own API keys directly in the app instead of using a server proxy.
 
-  <h1>Built with AI Studio</h2>
+## Features
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+- **Multi-Provider AI Support (`/key`, `/ollama`, `/freemodel`, `/provider`)**:
+  - **OpenRouter (`/key`)**: Paste up to 15 API keys encrypted via `SecurePreferences` (Android Keystore AES-256-GCM) with round-robin rotation and cooldown handling on `429`, `402`, and `401`.
+  - **Ollama Cloud & Custom Server (`/ollama`)**: Connect Ollama Cloud or a self-hosted Ollama server, or run `ollama` CLI commands in `/term`.
+  - **FreeModel.in (`/freemodel` / `/fm`)**: OpenAI-compatible provider with encrypted `fm_` API key storage and live model discovery.
+- **Google Sign-In Cloud Sync & Portable Backups (`/login`, `/backup`)**: Durable Credential Manager Google Sign-In synced with Firebase Firestore, plus `.json` export/import with optional secret inclusion.
+- **Streaming Chat & Reasoning**: Direct SSE streaming with collapsible `Thinking…` blocks, `<think>…</think>` parsing, animated status spinner, and Markdown + copyable code blocks.
+- **Project Workspace (`/folder`)**: Connect any device folder via Storage Access Framework or use the built-in workspace with `list_files`, `read_file`, `write_file`, `edit_file`, `move_file`, `delete_file`, `glob`, and `grep`.
+- **On-Device Sandbox Terminal (`/term`) & Remote Agent (`/agent`)**: Built-in sandbox with `python3` (including `re` and `zipfile`), `zip`/`unzip`, `curl`, `node`, `sqlite3`, `jq`, `ollama`, and `java`/`android-sdk` helpers, plus remote `/agent` forwarding for full APK builds.
+- **Read-Only GitHub Tools (`/github`)**, **Custom Brain & Offline Fallback (`/brain`)**, **Searchable Local History (`/history`)**, **Attachments (`/import`)**, and **Ghostshell (`/hack`)**.
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## Changelog
 
-</div>
+### v2.1.0
+- Added FreeModel.in provider integration (`/freemodel`, `/fm`, `/provider freemodel`) with encrypted key storage and live model listing.
+- Hardened Google Sign-In & cloud sync: prevented cold-start auto-sign-in races with manual login, added Firebase Auth / token parsing / error 16 diagnostics, cleared stale errors on retry, and guarded sign-out double-taps.
+- Responsive compact header layout so `login` and `tools` pills remain accessible on narrow phones.
+- Added `move_file()` tool, Python `zipfile` module + `zip`/`unzip` CLI, Java & Android SDK sandbox packages, and provider-aware `/compact` + welcome status card.
+- Fixed unsafe empty-clipboard reads and undersized icon touch targets.
+
