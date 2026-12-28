@@ -36,7 +36,6 @@ import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
 import androidx.credentials.exceptions.GetCredentialUnsupportedException
 import androidx.credentials.exceptions.NoCredentialException
-import com.example.R
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.OcAccent
 import com.example.ui.theme.OcBg
@@ -65,6 +64,16 @@ internal tailrec fun Context?.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+internal fun Context.getOptionalStringResource(name: String): String? {
+    val resourceId = resources.getIdentifier(name, "string", packageName)
+    if (resourceId == 0) return null
+    return try {
+        getString(resourceId).takeIf { it.isNotBlank() }
+    } catch (_: Exception) {
+        null
+    }
 }
 
 internal fun classifyAuthErrorMessage(error: Throwable): String {
@@ -135,11 +144,7 @@ fun attemptAutoSignIn(
         onUnauthenticated()
         return null
     }
-    val clientId = try {
-        activity.getString(R.string.default_web_client_id).takeIf { it.isNotBlank() }
-    } catch (_: Exception) {
-        null
-    } ?: run {
+    val clientId = activity.getOptionalStringResource("default_web_client_id") ?: run {
         onUnauthenticated()
         return null
     }
@@ -188,11 +193,7 @@ fun onGoogleSignInClicked(
         onAuthError("Google Sign-In is unavailable on this device (Credential Manager missing). Use JSON Export/Import below.")
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id).takeIf { it.isNotBlank() }
-    } catch (_: Exception) {
-        null
-    }
+    val clientId = context.getOptionalStringResource("default_web_client_id")
     if (clientId == null) {
         onAuthError("Google Sign-In configuration missing: default_web_client_id not found. Use JSON Export/Import below.")
         return

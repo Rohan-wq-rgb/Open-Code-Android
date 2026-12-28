@@ -46,6 +46,7 @@ import com.example.domain.sandbox.OllamaCliHelper
 import com.example.domain.sandbox.ParsedOllamaCommand
 import com.example.ui.auth.classifyAuthErrorMessage
 import com.example.ui.auth.findActivity
+import com.example.ui.auth.getOptionalStringResource
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -116,6 +117,12 @@ class ExampleRobolectricTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
         assertEquals("Open Code", appName)
+    }
+
+    @Test
+    fun `optional google sign in resource returns null when google services json is absent`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertNull(context.getOptionalStringResource("default_web_client_id"))
     }
 
     @Test
