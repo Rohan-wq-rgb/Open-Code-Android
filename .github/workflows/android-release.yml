@@ -60,14 +60,22 @@ jobs:
             echo "::warning::app/google-services.json is missing. Building release APK without Google Sign-In / Firestore Cloud Sync (set GOOGLE_SERVICES_JSON_BASE64 secret to enable)."
           fi
 
-      - name: Decode and validate release keystore from GitHub Secrets
+      - name: Check and decode release keystore from GitHub Secrets
+        id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          if [ -z "$KEYSTORE_BASE64" ] && [ -z "$STORE_PASSWORD" ] && [ -z "$KEY_PASSWORD" ]; then
+            echo "::warning::Release signing secrets (KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD) are not set. Falling back to an installable debug-signed APK (add those secrets in Settings > Secrets and variables > Actions for a signed release APK)."
+            echo "has_release_signing=false" >> "$GITHUB_OUTPUT"
+            echo "apk_path=app/build/outputs/apk/debug/*.apk" >> "$GITHUB_OUTPUT"
+            echo "artifact_name=open-code-debug-apk" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ -z "$KEYSTORE_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
-            echo "::error::Missing KEYSTORE_BASE64, STORE_PASSWORD, or KEY_PASSWORD repository secrets."
+            echo "::error::Incomplete release signing secrets. Set all three: KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD."
             exit 1
           fi
           printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > my-upload-key.jks
@@ -75,28 +83,51 @@ jobs:
             echo "::error::Decoded keystore is invalid, STORE_PASSWORD is wrong, or alias 'upload' was not found."
             exit 1
           fi
+          echo "has_release_signing=true" >> "$GITHUB_OUTPUT"
+          echo "apk_path=app/build/outputs/apk/release/*.apk" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=open-code-release-apk" >> "$GITHUB_OUTPUT"
 
       - name: Build signed Release APK
+        if: steps.signing.outputs.has_release_signing == 'true'
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew :app:assembleRelease --no-daemon --stacktrace --console=plain -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
 
+      - name: Generate ephemeral debug keystore (fallback)
+        if: steps.signing.outputs.has_release_signing != 'true'
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Build fallback Debug APK
+        if: steps.signing.outputs.has_release_signing != 'true'
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace --console=plain -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
+
       - name: Clean up keystore
         if: always()
         run: rm -f my-upload-key.jks
 
-      - name: Upload Release APK artifact
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v6
         with:
-          name: open-code-release-apk
-          path: app/build/outputs/apk/release/*.apk
+          name: ${{ steps.signing.outputs.artifact_name }}
+          path: ${{ steps.signing.outputs.apk_path }}
           if-no-files-found: error
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
-          files: app/build/outputs/apk/release/*.apk
+          files: ${{ steps.signing.outputs.apk_path }}
           generate_release_notes: true
