@@ -6,9 +6,11 @@ import javax.xml.parsers.DocumentBuilderFactory
 object AndroidSdkHelper {
 
     const val JAVA_VERSION = "17-bridge"
+    const val KOTLIN_VERSION = "2.1-bridge"
     const val SDK_VERSION = "35-bridge"
 
-    val JAVA_BINARIES = listOf("java", "javac", "javap", "jar")
+    val JAVA_BINARIES = listOf("java", "javac", "javap", "jar", "javadoc", "keytool")
+    val KOTLIN_BINARIES = listOf("kotlin", "kotlinc")
     val ANDROID_SDK_BINARIES = listOf(
         "android",
         "sdkmanager",
@@ -19,7 +21,9 @@ object AndroidSdkHelper {
         "apkbuild",
         "aapt2",
         "d8",
+        "zipalign",
         "apksigner",
+        "bundletool",
     )
 
     private val PACKAGE_ID_REGEX = Regex("""^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$""")
@@ -29,9 +33,9 @@ object AndroidSdkHelper {
 
     fun isRemoteForwardable(cmdName: String, args: List<String>): Boolean {
         val normalized = normalizeCmd(cmdName)
-        if (normalized in JAVA_BINARIES) return true
+        if (normalized in JAVA_BINARIES || normalized in KOTLIN_BINARIES) return true
         return when (normalized) {
-            "gradle", "gradlew", "sdkmanager", "adb", "aapt2", "d8", "apksigner" -> true
+            "gradle", "gradlew", "sdkmanager", "adb", "aapt2", "d8", "zipalign", "apksigner", "bundletool" -> true
             "apkbuild" -> {
                 val sub = args.firstOrNull()?.lowercase() ?: "debug"
                 sub in setOf("debug", "release", "build", "assembledebug", "assemblerelease", "clean")
@@ -71,14 +75,16 @@ object AndroidSdkHelper {
             "apkbuild" -> runApkBuildLocal(args, workingDir, sandboxRoot, agentConnected)
             "javac" -> runJavacLocal(args, workingDir, sandboxRoot, agentConnected)
             "java" -> runJavaLocal(args, agentConnected)
-            "javap", "jar" -> ToolExecOutput(
+            "kotlinc" -> runKotlincLocal(args, workingDir, sandboxRoot, agentConnected)
+            "kotlin" -> runKotlinLocal(args, agentConnected)
+            "javap", "jar", "javadoc", "keytool" -> ToolExecOutput(
                 1,
                 unavailableBuildToolMessage(cmd, agentConnected),
             )
             "sdkmanager" -> runSdkManagerLocal(args, agentConnected)
             "gradle", "gradlew" -> runGradleLocal(cmd, args, workingDir, sandboxRoot, agentConnected)
             "adb" -> runAdbLocal(args, agentConnected)
-            "aapt2", "d8", "apksigner" -> ToolExecOutput(
+            "aapt2", "d8", "zipalign", "apksigner", "bundletool" -> ToolExecOutput(
                 1,
                 unavailableBuildToolMessage(cmd, agentConnected),
             )
@@ -199,6 +205,43 @@ object AndroidSdkHelper {
         return ToolExecOutput(1, unavailableBuildToolMessage("java", agentConnected))
     }
 
+    private fun runKotlincLocal(
+        args: List<String>,
+        workingDir: File,
+        sandboxRoot: File,
+        agentConnected: Boolean,
+    ): ToolExecOutput {
+        if (args.isEmpty() || args.first() in setOf("-version", "--version")) {
+            return ToolExecOutput(
+                0,
+                "kotlinc $KOTLIN_VERSION (local static syntax checker; full JVM/DEX compile requires /agent PC or GitHub Actions)",
+            )
+        }
+        if (args.first() in setOf("-help", "--help", "-h")) {
+            return ToolExecOutput(
+                0,
+                "Usage: kotlinc <File.kt...>\n" +
+                    "  Offline mode: runs real static syntax/brace/string checks on .kt files.\n" +
+                    "  Connected /agent mode: runs real host kotlinc to compile bytecode.",
+            )
+        }
+        val files = args.filterNot { it.startsWith("-") }
+        if (files.isEmpty()) {
+            return ToolExecOutput(1, "kotlinc: no source files specified")
+        }
+        return checkJavaFiles(files, workingDir, sandboxRoot, agentConnected)
+    }
+
+    private fun runKotlinLocal(args: List<String>, agentConnected: Boolean): ToolExecOutput {
+        if (args.isEmpty() || args.first() in setOf("-version", "--version")) {
+            return ToolExecOutput(
+                0,
+                "kotlin $KOTLIN_VERSION (local checker mode; full JVM execution requires /agent PC with Kotlin + JDK 17+)",
+            )
+        }
+        return ToolExecOutput(1, unavailableBuildToolMessage("kotlin", agentConnected))
+    }
+
     private fun runSdkManagerLocal(args: List<String>, agentConnected: Boolean): ToolExecOutput {
         val first = args.firstOrNull()?.lowercase() ?: "--help"
         return when (first) {
@@ -206,20 +249,24 @@ object AndroidSdkHelper {
             "--list", "list" -> ToolExecOutput(
                 0,
                 buildString {
-                    appendLine("Local Android SDK Sandbox Helper ($SDK_VERSION)")
+                    appendLine("Local Android SDK, JDK & Kotlin Sandbox Helper ($SDK_VERSION)")
                     appendLine("  Installed locally (on-device, policy-compliant):")
-                    appendLine("    - android init       Scaffold valid Gradle + Manifest + CI Android project")
-                    appendLine("    - android check      XML + Gradle + Java/Kotlin static validator")
-                    appendLine("    - android ci         Generate .github/workflows/build-apk.yml")
+                    appendLine("    - android init       Scaffold valid Gradle + XML layout + CI Android project")
+                    appendLine("    - android check      Manifest + all res/**/*.xml + Gradle + Java/Kotlin validator")
+                    appendLine("    - android ci         Generate modern .github/workflows/build-apk.yml")
                     appendLine("    - javac <file.java>  Local Java syntax/brace/package checker")
+                    appendLine("    - kotlinc <file.kt>  Local Kotlin syntax/brace/string checker")
                     appendLine()
-                    appendLine("  Requires connected /agent PC or GitHub Actions (not downloadable in-app):")
-                    appendLine("    - platforms;android-35")
-                    appendLine("    - build-tools;35.0.0 (aapt2, d8, zipalign, apksigner)")
+                    appendLine("  Host / CI packages (run via connected /agent PC or GitHub Actions):")
+                    appendLine("    - OpenJDK 17 / 21 (java, javac, javap, jar, javadoc, keytool)")
+                    appendLine("    - Kotlin 2.x (kotlin, kotlinc)")
+                    appendLine("    - cmdline-tools;latest (sdkmanager)")
                     appendLine("    - platform-tools (adb)")
-                    appendLine("    - OpenJDK 17 (javac, java, jar)")
+                    appendLine("    - platforms;android-35 / platforms;android-36")
+                    appendLine("    - build-tools;35.0.0 / 36.0.0 (aapt2, d8, zipalign, apksigner)")
+                    appendLine("    - Gradle 8.10.2 & bundletool (AAB/APK packaging)")
                     appendLine()
-                    append(if (agentConnected) "Status: /agent connected — sdkmanager commands will forward automatically." else "Status: local-only mode. Run /agent to connect a PC with Android SDK.")
+                    append(if (agentConnected) "Status: /agent connected — sdkmanager/JDK/Kotlin/Gradle commands forward automatically." else "Status: local-only mode. Run /agent to connect a PC or 'android ci <Dir>' for GitHub Actions APK builds.")
                 }.trimEnd(),
             )
             else -> ToolExecOutput(1, unavailableBuildToolMessage("sdkmanager", agentConnected))
@@ -285,23 +332,29 @@ object AndroidSdkHelper {
         val srcExt = if (useKotlin) "kt" else "java"
         val srcDir = File(projectDir, "app/src/main/java/$pkgRelPath")
         val resValuesDir = File(projectDir, "app/src/main/res/values")
+        val resLayoutDir = File(projectDir, "app/src/main/res/layout")
         val workflowDir = File(projectDir, ".github/workflows")
 
         srcDir.mkdirs()
         resValuesDir.mkdirs()
+        resLayoutDir.mkdirs()
         workflowDir.mkdirs()
 
         val appLabel = cleanName.replace('-', ' ').replace('_', ' ')
+        File(projectDir, ".gitignore").writeText(gitignoreTemplate())
         File(projectDir, "settings.gradle.kts").writeText(settingsGradleTemplate(cleanName))
         File(projectDir, "build.gradle.kts").writeText(rootBuildGradleTemplate(useKotlin))
         File(projectDir, "gradle.properties").writeText(gradlePropertiesTemplate())
+        File(projectDir, "app/proguard-rules.pro").writeText("# Add project specific ProGuard rules here.\n")
         File(projectDir, "app/build.gradle.kts").writeText(appBuildGradleTemplate(cleanPkg, useKotlin))
         File(projectDir, "app/src/main/AndroidManifest.xml").writeText(manifestTemplate())
         File(resValuesDir, "strings.xml").writeText(stringsXmlTemplate(appLabel))
+        File(resValuesDir, "colors.xml").writeText(colorsXmlTemplate())
         File(resValuesDir, "themes.xml").writeText(themesXmlTemplate(cleanName))
+        File(resLayoutDir, "activity_main.xml").writeText(activityMainLayoutTemplate())
         File(srcDir, "MainActivity.$srcExt").writeText(
-            if (useKotlin) mainActivityKotlinTemplate(cleanPkg, appLabel)
-            else mainActivityJavaTemplate(cleanPkg, appLabel),
+            if (useKotlin) mainActivityKotlinTemplate(cleanPkg)
+            else mainActivityJavaTemplate(cleanPkg),
         )
         File(workflowDir, "build-apk.yml").writeText(githubWorkflowTemplate())
 
@@ -310,13 +363,17 @@ object AndroidSdkHelper {
             0,
             buildString {
                 appendLine("Created Android $lang project '$cleanName' ($cleanPkg):")
+                appendLine("  $cleanName/.gitignore")
                 appendLine("  $cleanName/settings.gradle.kts")
                 appendLine("  $cleanName/build.gradle.kts")
                 appendLine("  $cleanName/gradle.properties")
+                appendLine("  $cleanName/app/proguard-rules.pro")
                 appendLine("  $cleanName/app/build.gradle.kts")
                 appendLine("  $cleanName/app/src/main/AndroidManifest.xml")
                 appendLine("  $cleanName/app/src/main/res/values/strings.xml")
+                appendLine("  $cleanName/app/src/main/res/values/colors.xml")
                 appendLine("  $cleanName/app/src/main/res/values/themes.xml")
+                appendLine("  $cleanName/app/src/main/res/layout/activity_main.xml")
                 appendLine("  $cleanName/app/src/main/java/$pkgRelPath/MainActivity.$srcExt")
                 appendLine("  $cleanName/.github/workflows/build-apk.yml")
                 appendLine()
@@ -387,6 +444,9 @@ object AndroidSdkHelper {
             if (rel.startsWith("app/") && !text.contains("applicationId")) {
                 issues.add("$rel: missing applicationId declaration")
             }
+            if (rel.startsWith("app/") && !text.contains("namespace")) {
+                issues.add("$rel: missing namespace declaration")
+            }
         }
 
         val manifestFile = listOf("app/src/main/AndroidManifest.xml", "AndroidManifest.xml")
@@ -399,12 +459,18 @@ object AndroidSdkHelper {
             validateManifestXml(manifestFile, rel, issues, checksPassed)
         }
 
-        val stringsFile = listOf("app/src/main/res/values/strings.xml", "res/values/strings.xml")
+        val resDir = listOf("app/src/main/res", "res")
             .map { File(projectDir, it) }
-            .firstOrNull { it.isFile }
-        if (stringsFile != null) {
-            val rel = stringsFile.relativeTo(projectDir).path
-            validatePlainXml(stringsFile, rel, issues, checksPassed)
+            .firstOrNull { it.isDirectory }
+        if (resDir != null) {
+            val xmlFiles = resDir.walkTopDown()
+                .filter { it.isFile && it.extension.equals("xml", ignoreCase = true) }
+                .sortedBy { it.path }
+                .toList()
+            for (xmlFile in xmlFiles) {
+                val rel = xmlFile.relativeTo(projectDir).path
+                validatePlainXml(xmlFile, rel, issues, checksPassed)
+            }
         }
 
         val srcFiles = projectDir.walkTopDown()
@@ -669,7 +735,8 @@ object AndroidSdkHelper {
         val rootCanon = runCatching { sandboxRoot.canonicalFile }.getOrNull() ?: return null
         val workCanon = runCatching { workingDir.canonicalFile }.getOrNull() ?: return null
         val tmpRoot = File(rootCanon, ".tmp")
-        val isTmpVirtual = raw == "/tmp" || raw.startsWith("/tmp/")
+        val isAlreadyInsideRoot = raw == rootCanon.path || raw.startsWith("${rootCanon.path}${File.separator}")
+        val isTmpVirtual = !isAlreadyInsideRoot && (raw == "/tmp" || raw.startsWith("/tmp/"))
         val expanded = raw
             .replace("\${HOME}", rootCanon.absolutePath)
             .replace("\$HOME", rootCanon.absolutePath)
@@ -709,11 +776,13 @@ object AndroidSdkHelper {
     }.trimEnd()
 
     private fun formatEnvironmentReport(agentConnected: Boolean): String = buildString {
-        appendLine("Java & Android SDK Sandbox Status")
-        appendLine("  Mode:        ${if (agentConnected) "Remote /agent connected (real builds enabled)" else "On-device helper (scaffold & validate)"}")
-        appendLine("  JAVA_HOME:   ${if (agentConnected) "Uses host machine JAVA_HOME (JDK 17+ recommended)" else "Not executable on-device (W^X / Play Policy)"}")
-        appendLine("  ANDROID_HOME:${if (agentConnected) "Uses host machine ANDROID_HOME (API 35+)" else " Not executable on-device (use /agent or GitHub Actions)"}")
-        appendLine("  Local tools: android init, android check, android ci, javac (syntax check)")
+        appendLine("JDK, Kotlin & Android SDK Sandbox Status")
+        appendLine("  Mode:        ${if (agentConnected) "Remote /agent connected (real APK builds enabled)" else "On-device helper (scaffold, XML/syntax validate, CI generator)"}")
+        appendLine("  JAVA_HOME:   ${if (agentConnected) "Uses host machine JAVA_HOME (JDK 17/21)" else "Not executable on-device (Android W^X / Play Policy)"}")
+        appendLine("  KOTLIN:      ${if (agentConnected) "Uses host machine kotlinc" else "Local static syntax checker (kotlinc <File.kt>)"}")
+        appendLine("  ANDROID_HOME:${if (agentConnected) " Uses host machine ANDROID_HOME (API 35+)" else " Not executable on-device (use /agent, GitHub Actions, or Termux)"}")
+        appendLine("  Local tools: android init/check/ci, javac, kotlinc, sdkmanager --list, apkbuild")
+        appendLine("  Build paths: 1) /agent PC -> apkbuild debug  2) GitHub Actions -> android ci <Dir>  3) Termux -> pkg install openjdk-17 gradle")
     }.trimEnd()
 
     private fun settingsGradleTemplate(projectName: String): String = """
@@ -858,44 +927,74 @@ object AndroidSdkHelper {
         """.trimIndent() + "\n"
     }
 
-    private fun mainActivityJavaTemplate(packageId: String, appLabel: String): String = """
+    private fun gitignoreTemplate(): String = """
+        *.iml
+        .gradle/
+        /local.properties
+        /.idea/
+        build/
+        app/build/
+        *.jks
+        *.keystore
+        captures/
+        .DS_Store
+    """.trimIndent() + "\n"
+
+    private fun colorsXmlTemplate(): String = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <resources>
+            <color name="bg_surface">#101418</color>
+            <color name="text_primary">#F2F5F8</color>
+        </resources>
+    """.trimIndent() + "\n"
+
+    private fun activityMainLayoutTemplate(): String = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/bg_surface"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="24dp">
+
+            <TextView
+                android:id="@+id/title_text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/app_name"
+                android:textColor="@color/text_primary"
+                android:textSize="22sp"
+                android:textStyle="bold" />
+
+        </LinearLayout>
+    """.trimIndent() + "\n"
+
+    private fun mainActivityJavaTemplate(packageId: String): String = """
         package $packageId;
 
         import android.os.Bundle;
-        import android.view.Gravity;
-        import android.widget.TextView;
         import androidx.appcompat.app.AppCompatActivity;
 
         public class MainActivity extends AppCompatActivity {
             @Override
             protected void onCreate(Bundle savedInstanceState) {
                 super.onCreate(savedInstanceState);
-                TextView tv = new TextView(this);
-                tv.setText("Hello from $appLabel!");
-                tv.setGravity(Gravity.CENTER);
-                tv.setTextSize(20f);
-                setContentView(tv);
+                setContentView(R.layout.activity_main);
             }
         }
     """.trimIndent() + "\n"
 
-    private fun mainActivityKotlinTemplate(packageId: String, appLabel: String): String = """
+    private fun mainActivityKotlinTemplate(packageId: String): String = """
         package $packageId
 
         import android.os.Bundle
-        import android.view.Gravity
-        import android.widget.TextView
         import androidx.appcompat.app.AppCompatActivity
 
         class MainActivity : AppCompatActivity() {
             override fun onCreate(savedInstanceState: Bundle?) {
                 super.onCreate(savedInstanceState)
-                val tv = TextView(this).apply {
-                    text = "Hello from $appLabel!"
-                    gravity = Gravity.CENTER
-                    textSize = 20f
-                }
-                setContentView(tv)
+                setContentView(R.layout.activity_main)
             }
         }
     """.trimIndent() + "\n"
@@ -906,37 +1005,55 @@ object AndroidSdkHelper {
         on:
           push:
             branches: [ main, master ]
+          pull_request:
+            branches: [ main, master ]
           workflow_dispatch:
+
+        permissions:
+          contents: read
 
         jobs:
           build-debug:
             runs-on: ubuntu-latest
+            timeout-minutes: 25
             steps:
               - name: Checkout repository
-                uses: actions/checkout@v4
+                uses: actions/checkout@v5
 
               - name: Set up JDK 17
-                uses: actions/setup-java@v4
+                uses: actions/setup-java@v5
                 with:
                   distribution: temurin
                   java-version: "17"
 
               - name: Set up Android SDK
-                uses: android-actions/setup-android@v3
+                uses: android-actions/setup-android@v4
+                with:
+                  packages: ""
+
+              - name: Install Android SDK packages (API 35)
+                run: |
+                  SDK_MANAGER="$(command -v sdkmanager || echo "${'$'}{ANDROID_SDK_ROOT:-${'$'}ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager")"
+                  set +o pipefail
+                  yes | "${'$'}SDK_MANAGER" --licenses > /dev/null
+                  set -o pipefail
+                  "${'$'}SDK_MANAGER" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
               - name: Set up Gradle
-                uses: gradle/actions/setup-gradle@v4
+                uses: gradle/actions/setup-gradle@v6
                 with:
                   gradle-version: "8.10.2"
+                  cache-provider: basic
 
               - name: Compile debug APK
-                run: gradle assembleDebug --no-daemon
+                run: gradle assembleDebug --no-daemon --stacktrace -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
 
               - name: Upload APK artifact
-                uses: actions/upload-artifact@v4
+                uses: actions/upload-artifact@v6
                 with:
                   name: app-debug-apk
                   path: app/build/outputs/apk/debug/*.apk
+                  if-no-files-found: error
     """.trimIndent() + "\n"
 
     private const val ANDROID_HELP = """

@@ -55,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -655,10 +656,11 @@ fun SandboxTerminalModal(
     var cmdInput by remember { mutableStateOf("") }
     var copiedOutput by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
-
-    LaunchedEffect(lines.size) {
-        if (lines.isNotEmpty()) listState.animateScrollToItem(lines.lastIndex)
-    }
+    val followBottomConnection = rememberFollowBottomConnection(
+        listState = listState,
+        resetKey = lines.lastOrNull { it.kind == TerminalLineKind.COMMAND }?.id,
+        active = lines.isNotEmpty(),
+    )
 
     LaunchedEffect(copiedOutput) {
         if (copiedOutput) {
@@ -673,7 +675,7 @@ fun SandboxTerminalModal(
         onDismiss = onDismiss,
     ) {
         Text(
-            text = "On-device sandbox with built-in pkg manager (API keys are never exposed). Install python, node, curl, sqlite3, jq, ollama, or java + android-sdk (project scaffold, XML/syntax validator & APK builds via /agent or GitHub Actions).",
+            text = "On-device sandbox with built-in pkg manager (API keys are never exposed). Install python, nodejs/npm, curl, sqlite3, jq, ollama, or java + kotlin + android-sdk (project scaffold, XML/syntax validator & APK builds via /agent or GitHub Actions).",
             color = OcMuted,
             fontFamily = JetBrainsMonoFamily,
             fontSize = 12.sp,
@@ -692,6 +694,7 @@ fun SandboxTerminalModal(
             SelectionContainer {
                 LazyColumn(
                     state = listState,
+                    modifier = Modifier.nestedScroll(followBottomConnection),
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     items(lines, key = { it.id }) { line ->
@@ -709,6 +712,7 @@ fun SandboxTerminalModal(
                             fontSize = 12.sp,
                         )
                     }
+                    bottomScrollAnchor(key = "terminal_bottom_anchor")
                 }
             }
         }
@@ -721,13 +725,16 @@ fun SandboxTerminalModal(
         ) {
             val quickCmds = listOf(
                 "pkg list",
-                "pkg install java android-sdk",
-                "android init DemoApp com.example.demo",
+                "pkg install java kotlin android-sdk",
+                "android init DemoApp com.example.demo --kotlin",
                 "android check DemoApp",
+                "android ci DemoApp",
                 "apkbuild",
+                "sdkmanager --list",
                 "pkg install ollama",
                 "ollama list",
                 "pkg install python",
+                "pkg install nodejs",
                 "pkg install all",
                 "ls -la",
             )

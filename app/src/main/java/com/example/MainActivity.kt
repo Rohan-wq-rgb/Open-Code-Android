@@ -94,7 +94,10 @@ import com.example.data.model.AiProvider
 import com.example.ui.auth.attemptAutoSignIn
 import com.example.ui.auth.findActivity
 import com.example.ui.auth.signOutWithCleanup
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import com.example.ui.components.AccountBackupModal
+import com.example.ui.components.bottomScrollAnchor
+import com.example.ui.components.rememberFollowBottomConnection
 import com.example.ui.components.ApiKeyModal
 import com.example.ui.components.CustomBrainModal
 import com.example.ui.components.FileMentionMenu
@@ -603,18 +606,18 @@ private fun ChatFeed(
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
-    val lastTurnBlocks = state.turns.lastOrNull()?.blocks?.size ?: 0
-    val lastBlockLen = state.turns.lastOrNull()?.blocks?.lastOrNull()?.toString()?.length ?: 0
-
-    LaunchedEffect(state.turns.size, lastTurnBlocks, lastBlockLen) {
-        if (state.turns.isNotEmpty()) {
-            listState.animateScrollToItem(state.turns.lastIndex)
-        }
-    }
+    val lastTurnId = state.turns.lastOrNull()?.id
+    val followBottomConnection = rememberFollowBottomConnection(
+        listState = listState,
+        resetKey = lastTurnId,
+        active = state.turns.isNotEmpty(),
+    )
 
     LazyColumn(
         state = listState,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .nestedScroll(followBottomConnection),
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
     ) {
         if (state.turns.isEmpty()) {
@@ -640,6 +643,7 @@ private fun ChatFeed(
                     onResolveCommandApproval = onResolveCommandApproval,
                 )
             }
+            bottomScrollAnchor()
         }
     }
 }

@@ -31,6 +31,8 @@ class SandboxToolkit(private val envRoot: File) {
     private val installedFile = File(envRoot, "installed_tools.json")
     val sitePackagesDir = File(envRoot, "site-packages")
     private val pipManifestFile = File(envRoot, "pip_manifest.json")
+    val globalNodeModulesDir = File(envRoot, "node_modules")
+    private val npmManifestFile = File(envRoot, "npm_manifest.json")
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -40,13 +42,14 @@ class SandboxToolkit(private val envRoot: File) {
 
     val catalog: List<SandboxPkgDef> = listOf(
         SandboxPkgDef("python", "3.11.9", "Python 3 interpreter + pip pure-Python PyPI installer", listOf("python", "python3", "pip", "pip3")),
-        SandboxPkgDef("node", "18.20-rhino", "JavaScript / Node-style runtime (ES6 via bundled Rhino)", listOf("node", "nodejs", "js")),
+        SandboxPkgDef("node", "18.20-rhino", "Node.js-compat (Rhino ES6) + pure-JS npm registry client (node, nodejs, npm, npx)", listOf("node", "nodejs", "js", "npm", "npx")),
         SandboxPkgDef("curl", "8.6.0-okhttp", "HTTP/HTTPS client supporting -X, -H, -d, -i, -I, -o, -w, -f, /dev/null & /tmp", listOf("curl")),
         SandboxPkgDef("sqlite3", "3.45.0-android", "SQLite CLI for local .db files & :memory:", listOf("sqlite3")),
         SandboxPkgDef("jq", "1.7-oc", "Command-line JSON processor & formatter", listOf("jq")),
         SandboxPkgDef("ollama", OllamaCliHelper.VERSION, "Ollama Cloud & custom-server CLI (run, list, launch claude)", listOf("ollama")),
-        SandboxPkgDef("java", AndroidSdkHelper.JAVA_VERSION, "Java syntax checker + remote /agent JDK 17 bridge (javac, java)", AndroidSdkHelper.JAVA_BINARIES),
-        SandboxPkgDef("android-sdk", AndroidSdkHelper.SDK_VERSION, "Android project scaffold, XML validator & APK CI / /agent build bridge", AndroidSdkHelper.ANDROID_SDK_BINARIES),
+        SandboxPkgDef("java", AndroidSdkHelper.JAVA_VERSION, "JDK 17/21 syntax checker + remote /agent bridge (java, javac, javap, jar, javadoc, keytool)", AndroidSdkHelper.JAVA_BINARIES),
+        SandboxPkgDef("kotlin", AndroidSdkHelper.KOTLIN_VERSION, "Kotlin 2.x syntax checker + remote /agent bridge (kotlin, kotlinc)", AndroidSdkHelper.KOTLIN_BINARIES),
+        SandboxPkgDef("android-sdk", AndroidSdkHelper.SDK_VERSION, "Android SDK scaffold, XML validator & APK CI / /agent build bridge (android, sdkmanager, gradle, aapt2, d8, zipalign, apksigner, bundletool, adb, apkbuild)", AndroidSdkHelper.ANDROID_SDK_BINARIES),
     )
 
     private fun loadInstalledIds(): MutableSet<String> {
@@ -90,7 +93,7 @@ class SandboxToolkit(private val envRoot: File) {
             }
             "install", "add" -> {
                 val targets = args.drop(1).map { normalizePkgAlias(it) }
-                if (targets.isEmpty()) return ToolExecOutput(1, "Usage: pkg install <python|node|curl|sqlite3|jq|ollama|java|android-sdk|all>")
+                if (targets.isEmpty()) return ToolExecOutput(1, "Usage: pkg install <python|node|curl|sqlite3|jq|ollama|java|kotlin|android-sdk|all>")
                 val toInstall = if ("all" in targets) catalog.map { it.id } else targets
                 val sb = StringBuilder()
                 var code = 0
@@ -104,6 +107,7 @@ class SandboxToolkit(private val envRoot: File) {
                     } else {
                         installed.add(t)
                         if (t == "python") sitePackagesDir.mkdirs()
+                        if (t == "node") globalNodeModulesDir.mkdirs()
                         sb.appendLine("Installing ${def.id} (${def.version})...")
                         sb.appendLine("Setting up ${def.binaries.joinToString(", ")}... done.")
                     }
@@ -129,11 +133,12 @@ class SandboxToolkit(private val envRoot: File) {
 
     private fun normalizePkgAlias(raw: String): String = when (raw.lowercase()) {
         "python3", "py", "pip", "pip3" -> "python"
-        "nodejs", "js", "javascript" -> "node"
+        "nodejs", "js", "javascript", "npm", "npx" -> "node"
         "sqlite" -> "sqlite3"
         "ollama-cli" -> "ollama"
-        "jdk", "openjdk", "javac", "javap", "jar" -> "java"
-        "sdk", "sdkmanager", "android", "gradle", "gradlew", "adb", "apkbuild", "aapt2", "d8", "apksigner" -> "android-sdk"
+        "jdk", "openjdk", "javac", "javap", "jar", "javadoc", "keytool" -> "java"
+        "kotlinc", "kt" -> "kotlin"
+        "sdk", "sdkmanager", "android", "gradle", "gradlew", "adb", "apkbuild", "aapt2", "d8", "zipalign", "apksigner", "bundletool" -> "android-sdk"
         else -> raw.lowercase()
     }
 
@@ -159,11 +164,21 @@ class SandboxToolkit(private val envRoot: File) {
             } else {
                 runPython(args, workingDir, stdin, sandboxRoot)
             }
-            "node" -> runNode(args, workingDir, sandboxRoot)
+            "node" -> when (cmd) {
+                "npm" -> {
+                    val res = NpmPackageInstaller(globalNodeModulesDir, npmManifestFile, workingDir, sandboxRoot).runNpm(args)
+                    ToolExecOutput(res.exitCode, res.output)
+                }
+                "npx" -> {
+                    val res = NpmPackageInstaller(globalNodeModulesDir, npmManifestFile, workingDir, sandboxRoot).resolveNpx(args)
+                    ToolExecOutput(res.exitCode, res.output)
+                }
+                else -> runNode(args, workingDir, sandboxRoot)
+            }
             "curl" -> runCurl(args, workingDir, sandboxRoot)
             "sqlite3" -> runSqlite3(args, workingDir, stdin, sandboxRoot)
             "jq" -> runJq(args, workingDir, stdin, sandboxRoot)
-            "java", "android-sdk" -> AndroidSdkHelper.runLocalCommand(cmd, args, workingDir, sandboxRoot, agentConnected)
+            "java", "kotlin", "android-sdk" -> AndroidSdkHelper.runLocalCommand(cmd, args, workingDir, sandboxRoot, agentConnected)
             else -> ToolExecOutput(127, "$cmd: command not found")
         }
     }
@@ -193,7 +208,7 @@ class SandboxToolkit(private val envRoot: File) {
 
         if (args.isEmpty()) {
             if (stdin.isNotEmpty()) {
-                val res = PythonInterpreter(workingDir, sitePackagesDir, listOf("<stdin>")).execute(stdin)
+                val res = PythonInterpreter(workingDir, sitePackagesDir, listOf("<stdin>"), sandboxRoot).execute(stdin)
                 return ToolExecOutput(res.exitCode, res.output.trimEnd('\n'))
             }
             return ToolExecOutput(0, "Python 3.11.9 (OpenCode Android Sandbox)\nUsage: python3 <script.py> | python3 -c \"<code>\" | python3 -m pip list")
@@ -201,12 +216,12 @@ class SandboxToolkit(private val envRoot: File) {
         return when (args[0]) {
             "--version", "-V" -> ToolExecOutput(0, "Python 3.11.9")
             "-" -> {
-                val res = PythonInterpreter(workingDir, sitePackagesDir, listOf("-") + args.drop(1)).execute(stdin)
+                val res = PythonInterpreter(workingDir, sitePackagesDir, listOf("-") + args.drop(1), sandboxRoot).execute(stdin)
                 ToolExecOutput(res.exitCode, res.output.trimEnd('\n'))
             }
             "-c" -> {
                 val code = args.getOrNull(1) ?: return ToolExecOutput(2, "Argument expected for the -c option")
-                val res = PythonInterpreter(workingDir, sitePackagesDir, listOf("-c") + args.drop(2)).execute(code)
+                val res = PythonInterpreter(workingDir, sitePackagesDir, listOf("-c") + args.drop(2), sandboxRoot).execute(code)
                 ToolExecOutput(res.exitCode, res.output.trimEnd('\n'))
             }
             "-m" -> {
@@ -234,7 +249,7 @@ class SandboxToolkit(private val envRoot: File) {
                             ?: File(sitePackagesDir, relMod).takeIf { it.exists() }
                             ?: File(sitePackagesDir, "${mod.replace('.', '/')}/__main__.py").takeIf { it.exists() }
                         if (modFile != null) {
-                            val res = PythonInterpreter(workingDir, sitePackagesDir, listOf(modFile.absolutePath) + rest).execute(modFile.readText())
+                            val res = PythonInterpreter(workingDir, sitePackagesDir, listOf(modFile.absolutePath) + rest, sandboxRoot).execute(modFile.readText())
                             ToolExecOutput(res.exitCode, res.output.trimEnd('\n'))
                         } else {
                             ToolExecOutput(1, "No module named $mod")
@@ -247,7 +262,7 @@ class SandboxToolkit(private val envRoot: File) {
                 if (scriptFile == null || !scriptFile.exists() || !scriptFile.isFile) {
                     ToolExecOutput(2, "python3: can't open file '${args[0]}': [Errno 2] No such file or directory")
                 } else {
-                    val res = PythonInterpreter(workingDir, sitePackagesDir, args).execute(scriptFile.readText())
+                    val res = PythonInterpreter(workingDir, sitePackagesDir, args, sandboxRoot).execute(scriptFile.readText())
                     ToolExecOutput(res.exitCode, res.output.trimEnd('\n'))
                 }
             }
@@ -264,7 +279,8 @@ class SandboxToolkit(private val envRoot: File) {
         val rootCanon = runCatching { sandboxRoot.canonicalFile }.getOrNull() ?: return null
         val workCanon = runCatching { workingDir.canonicalFile }.getOrNull() ?: return null
         val tmpRoot = File(rootCanon, ".tmp")
-        val isTmpVirtual = raw == "/tmp" || raw.startsWith("/tmp/")
+        val isAlreadyInsideRoot = raw == rootCanon.path || raw.startsWith("${rootCanon.path}${File.separator}")
+        val isTmpVirtual = !isAlreadyInsideRoot && (raw == "/tmp" || raw.startsWith("/tmp/"))
         val expanded = expandEnvTokens(raw, rootCanon, tmpRoot)
         val target = when {
             isTmpVirtual -> {
@@ -298,14 +314,47 @@ class SandboxToolkit(private val envRoot: File) {
         workingDir: File,
         sandboxRoot: File = workingDir,
     ): ToolExecOutput {
-        if (args.isEmpty()) return ToolExecOutput(0, "Node/Rhino JS v18.20-compat\nUsage: node <script.js> | node -e \"<code>\"")
-        if (args[0] == "-v" || args[0] == "--version") return ToolExecOutput(0, "v18.20.0 (OpenCode Rhino)")
-        val (script, scriptName) = if (args[0] == "-e" || args[0] == "--eval") {
-            (args.getOrNull(1) ?: "") to "<eval>"
+        if (args.isEmpty()) {
+            return ToolExecOutput(0, NODE_HELP_TEXT)
+        }
+        val flag = args[0]
+        when (flag) {
+            "-h", "--help" -> return ToolExecOutput(0, NODE_HELP_TEXT)
+            "-v", "--version" -> return ToolExecOutput(0, "v18.20.0 (OpenCode Rhino ES6)")
+            "--check", "-c" -> {
+                val targetArg = args.getOrNull(1)
+                    ?: return ToolExecOutput(1, "Usage: node --check <script.js>")
+                val targetFile = resolveSafeToolPath(workingDir, targetArg, sandboxRoot)
+                if (targetFile == null || !targetFile.exists() || !targetFile.isFile) {
+                    return ToolExecOutput(1, "Error: Cannot find module '$targetArg'")
+                }
+                val rhino = RhinoContext.enter()
+                return try {
+                    rhino.optimizationLevel = -1
+                    rhino.languageVersion = RhinoContext.VERSION_ES6
+                    rhino.compileString(targetFile.readText(), targetFile.name, 1, null)
+                    ToolExecOutput(0, "")
+                } catch (e: Exception) {
+                    ToolExecOutput(
+                        1,
+                        "SyntaxError (Rhino ES6 checker): ${e.message ?: "syntax error"}\n" +
+                            "Note: Rhino supports ES6; newer syntax (e.g. optional chaining '?.', nullish coalescing '??', or ES module import/export) may not parse here."
+                    )
+                } finally {
+                    RhinoContext.exit()
+                }
+            }
+        }
+        val isEval = flag == "-e" || flag == "--eval"
+        val isPrint = flag == "-p" || flag == "--print"
+        val (script, scriptName, scriptBaseDir) = if (isEval || isPrint) {
+            Triple(args.getOrNull(1) ?: return ToolExecOutput(1, "node: $flag requires an argument"), "<eval>", workingDir)
+        } else if (flag.startsWith("-")) {
+            return ToolExecOutput(1, "node: unsupported flag '$flag'. Run 'node --help' to see supported options.")
         } else {
-            val f = resolveSafeToolPath(workingDir, args[0], sandboxRoot)
-            if (f == null || !f.exists()) return ToolExecOutput(1, "Error: Cannot find module '${args[0]}'")
-            f.readText() to f.name
+            val f = resolveSafeToolPath(workingDir, flag, sandboxRoot)
+            if (f == null || !f.exists()) return ToolExecOutput(1, "Error: Cannot find module '$flag'")
+            Triple(f.readText(), f.name, f.parentFile ?: workingDir)
         }
         val out = StringBuilder()
         val rhino = RhinoContext.enter()
@@ -313,54 +362,269 @@ class SandboxToolkit(private val envRoot: File) {
             rhino.optimizationLevel = -1 // Required on Android ART (interpreted mode only, no bytecode emission)
             rhino.languageVersion = RhinoContext.VERSION_ES6
             val scope: ScriptableObject = rhino.initStandardObjects()
-            val helper = JsRuntimeBridge(workingDir, out)
+            val helper = JsRuntimeBridge(workingDir, sandboxRoot, globalNodeModulesDir, out)
             ScriptableObject.putProperty(scope, "__bridge", RhinoContext.javaToJS(helper, scope))
             ScriptableObject.putProperty(scope, "__argv", RhinoContext.javaToJS(args.toTypedArray(), scope))
+            ScriptableObject.putProperty(scope, "__dirname0", RhinoContext.javaToJS(scriptBaseDir.absolutePath, scope))
             val prelude = """
+                var __modCache = {};
+                function __safeStringify(x) {
+                    if (x === undefined) return 'undefined';
+                    if (x === null) return 'null';
+                    if (typeof x === 'string') return x;
+                    if (x instanceof Error) return x.stack || (x.name + ': ' + x.message);
+                    if (typeof x === 'object') {
+                        try { return JSON.stringify(x); } catch (e) { return String(x); }
+                    }
+                    return String(x);
+                }
                 var console = {
-                    log: function() { __bridge.log(Array.prototype.slice.call(arguments).map(function(x){ return typeof x === 'object' ? JSON.stringify(x) : String(x); }).join(' ')); },
-                    error: function() { __bridge.log(Array.prototype.slice.call(arguments).map(String).join(' ')); },
-                    warn: function() { __bridge.log(Array.prototype.slice.call(arguments).map(String).join(' ')); }
+                    log: function() { __bridge.log(Array.prototype.slice.call(arguments).map(__safeStringify).join(' ')); },
+                    error: function() { __bridge.log(Array.prototype.slice.call(arguments).map(__safeStringify).join(' ')); },
+                    warn: function() { __bridge.log(Array.prototype.slice.call(arguments).map(__safeStringify).join(' ')); },
+                    info: function() { __bridge.log(Array.prototype.slice.call(arguments).map(__safeStringify).join(' ')); }
                 };
-                var process = { argv: Array.prototype.slice.call(__argv), cwd: function() { return __bridge.cwd(); }, env: { TERM: 'dumb' } };
+                var process = {
+                    argv: Array.prototype.slice.call(__argv),
+                    cwd: function() { return __bridge.cwd(); },
+                    env: { TERM: 'dumb', TMPDIR: String(__bridge.tmpDir()) },
+                    exit: function(code) { throw new Error('__EXIT__:' + (code || 0)); }
+                };
+                function __normPath(p) {
+                    var s = String(p).replace(/\\/g, '/');
+                    var abs = s.charAt(0) === '/';
+                    var parts = s.split('/');
+                    var out = [];
+                    for (var i = 0; i < parts.length; i++) {
+                        var seg = parts[i];
+                        if (!seg || seg === '.') continue;
+                        if (seg === '..') {
+                            if (out.length && out[out.length - 1] !== '..') out.pop();
+                            else if (!abs) out.push('..');
+                        } else {
+                            out.push(seg);
+                        }
+                    }
+                    var res = out.join('/');
+                    return abs ? ('/' + res) : (res || '.');
+                }
+                var __pathMod = {
+                    sep: '/',
+                    join: function() { return __normPath(Array.prototype.slice.call(arguments).join('/')); },
+                    normalize: __normPath,
+                    resolve: function() {
+                        var args = Array.prototype.slice.call(arguments);
+                        var acc = __bridge.cwd();
+                        for (var i = 0; i < args.length; i++) {
+                            var part = String(args[i]);
+                            if (!part) continue;
+                            if (part.charAt(0) === '/') acc = part;
+                            else acc = acc + '/' + part;
+                        }
+                        return __normPath(acc);
+                    },
+                    dirname: function(p) {
+                        var s = __normPath(p);
+                        var idx = s.lastIndexOf('/');
+                        if (idx < 0) return '.';
+                        if (idx === 0) return '/';
+                        return s.substring(0, idx);
+                    },
+                    basename: function(p, ext) {
+                        var s = __normPath(p).split('/');
+                        var b = s[s.length - 1];
+                        if (ext && b.slice(-ext.length) === ext) return b.slice(0, -ext.length);
+                        return b;
+                    },
+                    extname: function(p) {
+                        var b = __pathMod.basename(p);
+                        var idx = b.lastIndexOf('.');
+                        return idx > 0 ? b.substring(idx) : '';
+                    }
+                };
+                var __fsMod = {
+                    readFileSync: function(p) { return String(__bridge.readFile(String(p))); },
+                    writeFileSync: function(p, c) { __bridge.writeFile(String(p), String(c)); },
+                    existsSync: function(p) { return Boolean(__bridge.exists(String(p))); },
+                    readdirSync: function(p) {
+                        var arr = JSON.parse(String(__bridge.readDir(p === undefined ? '.' : String(p))));
+                        return arr;
+                    },
+                    mkdirSync: function(p) { __bridge.mkdir(String(p)); },
+                    unlinkSync: function(p) { __bridge.unlink(String(p)); },
+                    rmSync: function(p, opts) { __bridge.rm(String(p), Boolean(opts && opts.recursive)); },
+                    renameSync: function(src, dst) { __bridge.rename(String(src), String(dst)); },
+                    statSync: function(p) {
+                        var info = JSON.parse(String(__bridge.stat(String(p))));
+                        return {
+                            size: info.size,
+                            isFile: function() { return info.isFile; },
+                            isDirectory: function() { return info.isDirectory; }
+                        };
+                    }
+                };
                 function require(name) {
-                    if (name === 'fs') return {
-                        readFileSync: function(p) { return String(__bridge.readFile(String(p))); },
-                        writeFileSync: function(p, c) { __bridge.writeFile(String(p), String(c)); },
-                        existsSync: function(p) { return Boolean(__bridge.exists(String(p))); }
-                    };
-                    if (name === 'path') return {
-                        join: function() { return Array.prototype.slice.call(arguments).join('/').replace(/\/+/g, '/'); },
-                        basename: function(p) { var s = String(p).split('/'); return s[s.length - 1]; }
-                    };
-                    throw new Error("Module not built-in in sandbox: " + name);
+                    var req = String(name);
+                    if (req === 'fs' || req === 'node:fs') return __fsMod;
+                    if (req === 'path' || req === 'node:path') return __pathMod;
+                    var resolved = String(__bridge.resolveModulePath(req));
+                    if (resolved) {
+                        if (__modCache[resolved]) return __modCache[resolved].exports;
+                        var mod = { exports: {} };
+                        __modCache[resolved] = mod;
+                        var src = String(__bridge.readFile(resolved));
+                        if (resolved.slice(-5) === '.json') {
+                            mod.exports = JSON.parse(src);
+                            return mod.exports;
+                        }
+                        var fn = new Function('exports', 'require', 'module', '__filename', '__dirname', src);
+                        fn(mod.exports, require, mod, resolved, __pathMod.dirname(resolved));
+                        return mod.exports;
+                    }
+                    if (req.indexOf('./') === 0 || req.indexOf('../') === 0 || req.indexOf('/') === 0) {
+                        throw new Error("Cannot find module '" + req + "'");
+                    }
+                    throw new Error("Module not found in sandbox: " + req + " (run 'npm install " + req + "' for pure-JS packages; no browser APIs like indexedDB, Blob, or crypto)");
                 }
             """.trimIndent()
             rhino.evaluateString(scope, prelude, "<prelude>", 1, null)
             val result = rhino.evaluateString(scope, script, scriptName, 1, null)
-            if (args[0] == "-p" && result != null && result !== org.mozilla.javascript.Undefined.instance) {
+            if (isPrint && result != null && result !== org.mozilla.javascript.Undefined.instance) {
                 out.appendLine(RhinoContext.toString(result))
             }
             ToolExecOutput(0, out.toString().trimEnd('\n'))
         } catch (e: Exception) {
-            ToolExecOutput(1, "JS Error: ${e.message ?: "execution failed"}")
+            val msg = e.message ?: "execution failed"
+            val exitPrefix = "__EXIT__:"
+            if (msg.contains(exitPrefix)) {
+                val exitCode = msg.substringAfter(exitPrefix).takeWhile { it.isDigit() || it == '-' }.toIntOrNull() ?: 1
+                ToolExecOutput(exitCode, out.toString().trimEnd('\n'))
+            } else {
+                val hint = if (msg.contains("syntax error", ignoreCase = true) || msg.contains("missing", ignoreCase = true)) {
+                    "\nHint: OpenCode node runs Rhino ES6 (no optional chaining '?.', '??', or ES module import/export; use console.log(), not print())."
+                } else ""
+                ToolExecOutput(1, "JS Error: $msg$hint")
+            }
         } finally {
             RhinoContext.exit()
         }
     }
 
-    class JsRuntimeBridge(private val workingDir: File, private val out: StringBuilder) {
+    class JsRuntimeBridge(
+        private val workingDir: File,
+        private val sandboxRoot: File = workingDir,
+        private val globalNodeModulesDir: File? = null,
+        private val out: StringBuilder,
+    ) {
         fun log(msg: String) { out.appendLine(msg) }
         fun cwd(): String = workingDir.absolutePath
+        fun tmpDir(): String = File(sandboxRoot, ".tmp").apply { mkdirs() }.absolutePath
         private fun safeFile(p: String): File {
-            val f = File(workingDir, p).canonicalFile
-            val root = workingDir.canonicalPath
-            require(f.path == root || f.path.startsWith("$root${File.separator}")) { "Path escapes sandbox" }
-            return f
+            val raw = p.trim()
+            val rootCanon = sandboxRoot.canonicalFile
+            val tmpRoot = File(rootCanon, ".tmp")
+            val globalNmCanon = globalNodeModulesDir?.let { runCatching { it.canonicalFile }.getOrNull() }
+            if (globalNmCanon != null) {
+                val candGlobal = runCatching { File(raw).canonicalFile }.getOrNull()
+                if (candGlobal != null && (candGlobal.path == globalNmCanon.path || candGlobal.path.startsWith("${globalNmCanon.path}${File.separator}"))) {
+                    return candGlobal
+                }
+            }
+            val isAlreadyInsideRoot = raw == rootCanon.path || raw.startsWith("${rootCanon.path}${File.separator}")
+            val isTmpVirtual = !isAlreadyInsideRoot && (raw == "/tmp" || raw.startsWith("/tmp/"))
+            val candidate = when {
+                isTmpVirtual -> {
+                    val rel = raw.removePrefix("/tmp").removePrefix("/")
+                    if (rel.isEmpty()) tmpRoot else File(tmpRoot, rel)
+                }
+                raw == "~" -> rootCanon
+                raw.startsWith("~/") -> File(rootCanon, raw.removePrefix("~/"))
+                raw.startsWith("/") -> File(raw)
+                else -> File(workingDir, raw)
+            }
+            val canon = candidate.canonicalFile
+            val allowedRoot = if (isTmpVirtual) tmpRoot.canonicalFile else rootCanon
+            require(canon.path == allowedRoot.path || canon.path.startsWith("${allowedRoot.path}${File.separator}")) {
+                "Path escapes sandbox: $p"
+            }
+            return canon
         }
         fun readFile(p: String): String = safeFile(p).readText()
         fun writeFile(p: String, c: String) { val f = safeFile(p); f.parentFile?.mkdirs(); f.writeText(c) }
         fun exists(p: String): Boolean = runCatching { safeFile(p).exists() }.getOrDefault(false)
+        fun readDir(p: String): String {
+            val dir = safeFile(p)
+            require(dir.exists() && dir.isDirectory) { "ENOTDIR: not a directory '$p'" }
+            val names = dir.listFiles()?.map { it.name }?.sorted() ?: emptyList()
+            return JSONArray(names).toString()
+        }
+        fun mkdir(p: String) { safeFile(p).mkdirs() }
+        fun unlink(p: String) {
+            val f = safeFile(p)
+            if (f.exists()) f.delete()
+        }
+        fun rm(p: String, recursive: Boolean) {
+            val f = safeFile(p)
+            if (!f.exists()) return
+            if (recursive) f.deleteRecursively() else f.delete()
+        }
+        fun rename(src: String, dst: String) {
+            val s = safeFile(src)
+            val d = safeFile(dst)
+            d.parentFile?.mkdirs()
+            if (!s.renameTo(d)) {
+                s.copyRecursively(d, overwrite = true)
+                s.deleteRecursively()
+            }
+        }
+        fun stat(p: String): String {
+            val f = safeFile(p)
+            require(f.exists()) { "ENOENT: no such file or directory '$p'" }
+            return JSONObject()
+                .put("size", f.length())
+                .put("isFile", f.isFile)
+                .put("isDirectory", f.isDirectory)
+                .toString()
+        }
+        private fun resolvePackageEntry(base: File): File? {
+            if (base.isFile) return base
+            val pkgJson = File(base, "package.json")
+            if (pkgJson.isFile) {
+                val main = runCatching { JSONObject(pkgJson.readText()).optString("main", "").trim() }.getOrDefault("")
+                if (main.isNotEmpty()) {
+                    val mFile = File(base, main).canonicalFile
+                    val baseCanon = base.canonicalPath
+                    if (mFile.path.startsWith(baseCanon)) {
+                        listOf(mFile, File("${mFile.path}.js"), File(mFile, "index.js"))
+                            .firstOrNull { it.isFile }?.let { return it }
+                    }
+                }
+            }
+            return listOf(
+                File("${base.path}.js"),
+                File("${base.path}.json"),
+                File(base, "index.js"),
+            ).firstOrNull { it.isFile }
+        }
+        fun resolveModulePath(req: String): String {
+            if (req.startsWith("./") || req.startsWith("../") || req.startsWith("/")) {
+                val base = runCatching { safeFile(req) }.getOrNull() ?: return ""
+                return resolvePackageEntry(base)?.canonicalPath.orEmpty()
+            }
+            if (req.contains("..")) return ""
+            val nmRoots = listOfNotNull(
+                File(workingDir, "node_modules"),
+                File(sandboxRoot, "node_modules"),
+                globalNodeModulesDir,
+            )
+            for (nm in nmRoots) {
+                val nmCanon = runCatching { nm.canonicalFile }.getOrNull() ?: continue
+                val cand = runCatching { File(nmCanon, req).canonicalFile }.getOrNull() ?: continue
+                if (!cand.path.startsWith("${nmCanon.path}${File.separator}")) continue
+                resolvePackageEntry(cand)?.let { return it.canonicalPath }
+            }
+            return ""
+        }
     }
 
     private fun runCurl(
@@ -740,9 +1004,26 @@ pkg — OpenCode Sandbox Package Manager
 
 Commands:
   pkg list                  List available & installed packages
-  pkg install <name...>     Install package(s) (python, node, curl, sqlite3, jq, ollama, java, android-sdk, all)
+  pkg install <name...>     Install package(s) (python, node, curl, sqlite3, jq, ollama, java, kotlin, android-sdk, all)
   pkg remove <name...>      Uninstall package(s)
   pkg status                Show currently installed packages
+"""
+
+        private const val NODE_HELP_TEXT = """
+Node/Rhino JS v18.20-compat + pure-JS npm (OpenCode Android Sandbox)
+
+Usage:
+  node <script.js>          Run a JavaScript file (CommonJS)
+  node -e "<code>"          Evaluate JavaScript code (--eval)
+  node -p "<expr>"          Evaluate and print expression (--print)
+  node --check <script.js>  Syntax-check a script with Rhino ES6 (-c)
+  node -v, --version        Show version
+  node -h, --help           Show this help
+  npm init -y | install <pkg> | uninstall <pkg> | list | view | run <script>
+
+Built-in modules: fs (readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync, unlinkSync, rmSync, renameSync, statSync), path, local files, and pure-JS packages in node_modules/.
+Note: /tmp maps consistently to sandbox .tmp/. Use console.log(), not print().
+Limitations: Runs Rhino ES6 — no native addons (.node/.so), no browser/DOM (window, document, indexedDB, Blob, crypto), no Chrome/Chromium, and some newer ES2020+/ESM-only packages won't run. For full Node/V8/browser testing, use Termux ('pkg install nodejs') or connect '/agent'.
 """
     }
 }

@@ -232,6 +232,9 @@ class PipPackageInstaller(
                 .put("files", extractedFiles)
         )
         log.appendLine("Successfully installed $parsedName-$version")
+        if (skippedNative) {
+            log.appendLine("WARNING: Skipped native binaries (.so/.pyd/.dll) in '$parsedName'; parts requiring compiled extensions may fail in the sandbox.")
+        }
 
         val requiresDist = info.optJSONArray("requires_dist") ?: JSONArray()
         for (rIdx in 0 until requiresDist.length()) {
@@ -278,6 +281,7 @@ class PipPackageInstaller(
         private val BUILTIN_STDLIB_MODULES = setOf(
             "re", "math", "json", "sys", "os", "random", "time", "datetime",
             "hashlib", "base64", "statistics", "string", "collections", "urllib", "sqlite3",
+            "zipfile", "shutil", "platform",
         )
 
         private const val HELP_TEXT = """

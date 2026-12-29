@@ -42,6 +42,7 @@ class PythonStdlib(
     private val sitePackagesDir: File,
     private val argv: List<String>,
     private val out: StringBuilder,
+    private val sandboxRoot: File = workingDir,
 ) {
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -345,12 +346,27 @@ class PythonStdlib(
     }
 
     fun resolveSandboxPath(raw: String): File {
-        val f = if (raw.startsWith("/")) File(raw) else File(workingDir, raw)
+        val trimmed = raw.trim()
+        val canonRoot = sandboxRoot.canonicalFile
         val canonWork = workingDir.canonicalFile
-        val canonTarget = f.canonicalFile
-        val rootPath = canonWork.path
-        if (canonTarget.path != rootPath && !canonTarget.path.startsWith("$rootPath${File.separator}")) {
-            throw PyRuntimeError("PermissionError: path escapes sandbox working directory: $raw", "OSError")
+        val tmpRoot = File(canonRoot, ".tmp")
+        val isAlreadyInsideRoot = trimmed == canonRoot.path || trimmed.startsWith("${canonRoot.path}${File.separator}")
+        val isTmpVirtual = !isAlreadyInsideRoot && (trimmed == "/tmp" || trimmed.startsWith("/tmp/"))
+        val target = when {
+            isTmpVirtual -> {
+                val rel = trimmed.removePrefix("/tmp").removePrefix("/")
+                if (rel.isEmpty()) tmpRoot else File(tmpRoot, rel)
+            }
+            trimmed == "~" -> canonRoot
+            trimmed.startsWith("~/") -> File(canonRoot, trimmed.removePrefix("~/"))
+            trimmed.startsWith("/") -> File(trimmed)
+            else -> File(canonWork, trimmed)
+        }
+        val canonTarget = target.canonicalFile
+        val allowedRoot = if (isTmpVirtual) tmpRoot.canonicalFile else canonRoot
+        val allowedPath = allowedRoot.path
+        if (canonTarget.path != allowedPath && !canonTarget.path.startsWith("$allowedPath${File.separator}")) {
+            throw PyRuntimeError("PermissionError: path escapes sandbox directory: $raw", "OSError")
         }
         return canonTarget
     }
@@ -458,6 +474,24 @@ class PythonStdlib(
             attrs["mkdir"] = PyBuiltin("mkdir") { a, _ -> resolveSandboxPath(pyStr(a[0])).mkdir(); PyNone }
             attrs["remove"] = PyBuiltin("remove") { a, _ -> resolveSandboxPath(pyStr(a[0])).delete(); PyNone }
             attrs["unlink"] = attrs["remove"]!!
+            attrs["rename"] = PyBuiltin("rename") { a, _ ->
+                val src = resolveSandboxPath(pyStr(a[0]))
+                val dst = resolveSandboxPath(pyStr(a[1]))
+                if (!src.exists()) throw PyRuntimeError("FileNotFoundError: '${pyStr(a[0])}'", "FileNotFoundError")
+                dst.parentFile?.mkdirs()
+                if (!src.renameTo(dst)) {
+                    src.copyTo(dst, overwrite = true)
+                    src.delete()
+                }
+                PyNone
+            }
+            attrs["replace"] = attrs["rename"]!!
+            attrs["rmdir"] = PyBuiltin("rmdir") { a, _ ->
+                val d = resolveSandboxPath(pyStr(a[0]))
+                if (!d.isDirectory) throw PyRuntimeError("NotADirectoryError: '${pyStr(a[0])}'", "OSError")
+                if (!d.delete()) throw PyRuntimeError("OSError: Directory not empty: '${pyStr(a[0])}'", "OSError")
+                PyNone
+            }
             attrs["walk"] = PyBuiltin("walk") { a, kw ->
                 val top = resolveSandboxPath(pyStr(a.getOrNull(0) ?: PyStr(".")))
                 val topdown = kw["topdown"]?.let { pyBool(it) } ?: true
@@ -476,7 +510,13 @@ class PythonStdlib(
                 visit(top)
                 PyList(rows)
             }
-            attrs["environ"] = PyDict(linkedMapOf(PyKey(PyStr("HOME")) to PyStr(workingDir.absolutePath), PyKey(PyStr("TERM")) to PyStr("dumb")))
+            attrs["environ"] = PyDict(
+                linkedMapOf(
+                    PyKey(PyStr("HOME")) to PyStr(sandboxRoot.absolutePath),
+                    PyKey(PyStr("TMPDIR")) to PyStr(File(sandboxRoot, ".tmp").apply { mkdirs() }.absolutePath),
+                    PyKey(PyStr("TERM")) to PyStr("dumb"),
+                )
+            )
             attrs["sep"] = PyStr("/")
             attrs["path"] = loadModule("os.path")
         }
@@ -499,6 +539,31 @@ class PythonStdlib(
             attrs["isdir"] = PyBuiltin("isdir") { a, _ -> PyBool(runCatching { resolveSandboxPath(pyStr(a[0])).isDirectory }.getOrDefault(false)) }
             attrs["basename"] = PyBuiltin("basename") { a, _ -> PyStr(File(pyStr(a[0])).name) }
             attrs["dirname"] = PyBuiltin("dirname") { a, _ -> PyStr(File(pyStr(a[0])).parent ?: "") }
+            attrs["normpath"] = PyBuiltin("normpath") { a, _ ->
+                val raw = pyStr(a[0]).replace('\\', '/')
+                if (raw.isEmpty()) return@PyBuiltin PyStr(".")
+                val abs = raw.startsWith("/")
+                val parts = mutableListOf<String>()
+                for (seg in raw.split('/')) {
+                    when {
+                        seg.isEmpty() || seg == "." -> Unit
+                        seg == ".." -> {
+                            if (parts.isNotEmpty() && parts.last() != "..") parts.removeAt(parts.lastIndex)
+                            else if (!abs) parts.add("..")
+                        }
+                        else -> parts.add(seg)
+                    }
+                }
+                val joined = parts.joinToString("/")
+                PyStr(if (abs) "/$joined" else joined.ifEmpty { "." })
+            }
+            attrs["splitext"] = PyBuiltin("splitext") { a, _ ->
+                val p = pyStr(a[0])
+                val slash = p.lastIndexOf('/')
+                val dot = p.lastIndexOf('.')
+                if (dot > slash + 1) PyTuple(listOf(PyStr(p.substring(0, dot)), PyStr(p.substring(dot))))
+                else PyTuple(listOf(PyStr(p), PyStr("")))
+            }
             attrs["abspath"] = PyBuiltin("abspath") { a, _ -> PyStr(resolveSandboxPath(pyStr(a[0])).absolutePath) }
             attrs["relpath"] = PyBuiltin("relpath") { a, kw ->
                 val target = resolveSandboxPath(pyStr(a[0]))
@@ -508,6 +573,98 @@ class PythonStdlib(
                 PyStr(rel.ifEmpty { "." })
             }
             attrs["getsize"] = PyBuiltin("getsize") { a, _ -> PyInt(resolveSandboxPath(pyStr(a[0])).length()) }
+        }
+        "shutil" -> PyModule("shutil").apply {
+            attrs["SameFileError"] = exceptionClasses.getValue("OSError")
+            attrs["Error"] = exceptionClasses.getValue("OSError")
+            fun copyFileImpl(srcRaw: String, dstRaw: String): String {
+                val src = resolveSandboxPath(srcRaw)
+                if (!src.exists() || !src.isFile) {
+                    throw PyRuntimeError("FileNotFoundError: [Errno 2] No such file or directory: '$srcRaw'", "FileNotFoundError")
+                }
+                val dstCand = resolveSandboxPath(dstRaw)
+                val dst = if (dstCand.isDirectory) File(dstCand, src.name) else dstCand
+                if (src.canonicalFile == dst.canonicalFile) {
+                    throw PyRuntimeError("SameFileError: '$srcRaw' and '$dstRaw' are the same file", "OSError")
+                }
+                dst.parentFile?.mkdirs()
+                src.copyTo(dst, overwrite = true)
+                return dst.absolutePath
+            }
+            attrs["copyfile"] = PyBuiltin("copyfile") { a, _ -> PyStr(copyFileImpl(pyStr(a[0]), pyStr(a[1]))) }
+            attrs["copy"] = PyBuiltin("copy") { a, _ -> PyStr(copyFileImpl(pyStr(a[0]), pyStr(a[1]))) }
+            attrs["copy2"] = PyBuiltin("copy2") { a, _ -> PyStr(copyFileImpl(pyStr(a[0]), pyStr(a[1]))) }
+            attrs["copytree"] = PyBuiltin("copytree") { a, kw ->
+                val src = resolveSandboxPath(pyStr(a[0]))
+                val dst = resolveSandboxPath(pyStr(a[1]))
+                val dirsExistOk = kw["dirs_exist_ok"]?.let { pyBool(it) } ?: false
+                if (!src.isDirectory) {
+                    throw PyRuntimeError("FileNotFoundError: '${pyStr(a[0])}' is not a directory", "FileNotFoundError")
+                }
+                if (dst.exists() && !dirsExistOk) {
+                    throw PyRuntimeError("FileExistsError: '${pyStr(a[1])}' already exists", "OSError")
+                }
+                src.copyRecursively(dst, overwrite = dirsExistOk)
+                PyStr(dst.absolutePath)
+            }
+            attrs["move"] = PyBuiltin("move") { a, _ ->
+                val src = resolveSandboxPath(pyStr(a[0]))
+                val dstCand = resolveSandboxPath(pyStr(a[1]))
+                if (!src.exists()) {
+                    throw PyRuntimeError("FileNotFoundError: '${pyStr(a[0])}'", "FileNotFoundError")
+                }
+                val dst = if (dstCand.isDirectory) File(dstCand, src.name) else dstCand
+                dst.parentFile?.mkdirs()
+                if (!src.renameTo(dst)) {
+                    src.copyRecursively(dst, overwrite = true)
+                    src.deleteRecursively()
+                }
+                PyStr(dst.absolutePath)
+            }
+            attrs["rmtree"] = PyBuiltin("rmtree") { a, kw ->
+                val target = resolveSandboxPath(pyStr(a[0]))
+                val ignoreErrors = kw["ignore_errors"]?.let { pyBool(it) } ?: false
+                if (!target.exists()) {
+                    if (!ignoreErrors) {
+                        throw PyRuntimeError("FileNotFoundError: '${pyStr(a[0])}'", "FileNotFoundError")
+                    }
+                } else {
+                    target.deleteRecursively()
+                }
+                PyNone
+            }
+            attrs["which"] = PyBuiltin("which") { a, _ ->
+                val name = pyStr(a[0])
+                if (name in setOf("python", "python3", "pip", "zip", "unzip", "node", "curl", "sqlite3", "jq", "pkg")) {
+                    PyStr("/sandbox/bin/$name")
+                } else PyNone
+            }
+            attrs["disk_usage"] = PyBuiltin("disk_usage") { a, _ ->
+                val target = resolveSandboxPath(a.firstOrNull()?.let { pyStr(it) } ?: ".")
+                PyTuple(listOf(PyInt(target.totalSpace), PyInt(target.totalSpace - target.freeSpace), PyInt(target.usableSpace)))
+            }
+        }
+        "platform" -> PyModule("platform").apply {
+            val arch = System.getProperty("os.arch").orEmpty().ifEmpty { "aarch64" }
+            val osVer = System.getProperty("os.version").orEmpty().ifEmpty { "android" }
+            attrs["system"] = PyBuiltin("system") { _, _ -> PyStr("Linux") }
+            attrs["release"] = PyBuiltin("release") { _, _ -> PyStr(osVer) }
+            attrs["version"] = PyBuiltin("version") { _, _ -> PyStr("Android Sandbox") }
+            attrs["machine"] = PyBuiltin("machine") { _, _ -> PyStr(arch) }
+            attrs["processor"] = PyBuiltin("processor") { _, _ -> PyStr(arch) }
+            attrs["node"] = PyBuiltin("node") { _, _ -> PyStr("opencode-android") }
+            attrs["platform"] = PyBuiltin("platform") { _, _ -> PyStr("Linux-$osVer-$arch-android") }
+            attrs["python_version"] = PyBuiltin("python_version") { _, _ -> PyStr("3.11.9") }
+            attrs["python_version_tuple"] = PyBuiltin("python_version_tuple") { _, _ ->
+                PyTuple(listOf(PyStr("3"), PyStr("11"), PyStr("9")))
+            }
+            attrs["python_implementation"] = PyBuiltin("python_implementation") { _, _ -> PyStr("CPython-compat") }
+            attrs["architecture"] = PyBuiltin("architecture") { _, _ ->
+                PyTuple(listOf(PyStr("64bit"), PyStr("ELF")))
+            }
+            attrs["uname"] = PyBuiltin("uname") { _, _ ->
+                PyTuple(listOf(PyStr("Linux"), PyStr("opencode-android"), PyStr(osVer), PyStr("Android Sandbox"), PyStr(arch)))
+            }
         }
         "re" -> buildReModule()
         "random" -> PyModule("random").apply {

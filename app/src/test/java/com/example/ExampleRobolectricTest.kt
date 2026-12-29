@@ -450,8 +450,8 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithTag("send_button").performClick()
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithTag("copy_prompt_button").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("copy_response_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("copy_response_button").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("copy_prompt_button").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("copy_prompt_button").performClick()
         composeTestRule.waitForIdle()
 
@@ -1020,39 +1020,68 @@ class ExampleRobolectricTest {
         val terminal = SandboxTerminalManager(context)
         val root = terminal.resetSession()
 
-        val installRes = terminal.runCommand("pkg install java android-sdk")
+        val installRes = terminal.runCommand("pkg install java kotlin android-sdk")
         assertEquals(installRes.output, 0, installRes.code)
         assertTrue(terminal.isPackageInstalled("java"))
+        assertTrue(terminal.isPackageInstalled("kotlin"))
         assertTrue(terminal.isPackageInstalled("android-sdk"))
 
         val whichJavac = terminal.runCommand("which javac")
         assertEquals(0, whichJavac.code)
         assertTrue(whichJavac.output.contains("java"))
 
+        val whichKotlinc = terminal.runCommand("which kotlinc")
+        assertEquals(0, whichKotlinc.code)
+        assertTrue(whichKotlinc.output.contains("kotlin"))
+
         val whichAndroid = terminal.runCommand("which android")
         assertEquals(0, whichAndroid.code)
         assertTrue(whichAndroid.output.contains("android-sdk"))
+
+        val sdkList = terminal.runCommand("sdkmanager --list")
+        assertEquals(sdkList.output, 0, sdkList.code)
+        assertTrue(sdkList.output.contains("OpenJDK 17 / 21"))
+        assertTrue(sdkList.output.contains("platforms;android-35"))
+        assertTrue(sdkList.output.contains("bundletool"))
 
         // Scaffold valid project
         val initRes = terminal.runCommand("android init DemoApp com.example.demo")
         assertEquals(initRes.output, 0, initRes.code)
         val projDir = java.io.File(root, "DemoApp")
+        assertTrue(java.io.File(projDir, ".gitignore").isFile)
         assertTrue(java.io.File(projDir, "settings.gradle.kts").isFile)
         assertTrue(java.io.File(projDir, "app/build.gradle.kts").isFile)
         assertTrue(java.io.File(projDir, "app/src/main/AndroidManifest.xml").isFile)
         assertTrue(java.io.File(projDir, "app/src/main/res/values/strings.xml").isFile)
+        assertTrue(java.io.File(projDir, "app/src/main/res/values/colors.xml").isFile)
+        assertTrue(java.io.File(projDir, "app/src/main/res/layout/activity_main.xml").isFile)
         assertTrue(java.io.File(projDir, "app/src/main/java/com/example/demo/MainActivity.java").isFile)
-        assertTrue(java.io.File(projDir, ".github/workflows/build-apk.yml").isFile)
+        val workflowFile = java.io.File(projDir, ".github/workflows/build-apk.yml")
+        assertTrue(workflowFile.isFile)
+        val wfText = workflowFile.readText()
+        assertTrue(wfText.contains("actions/checkout@v5"))
+        assertTrue(wfText.contains("actions/setup-java@v5"))
+        assertTrue(wfText.contains("android-actions/setup-android@v4"))
+        assertTrue(wfText.contains("gradle/actions/setup-gradle@v6"))
+        assertTrue(wfText.contains("actions/upload-artifact@v6"))
 
         // Validate scaffolded project passes
         val checkOk = terminal.runCommand("android check DemoApp")
         assertEquals(checkOk.output, 0, checkOk.code)
         assertTrue(checkOk.output.contains("Result: OK"))
+        assertTrue(checkOk.output.contains("activity_main.xml"))
 
         // Offline javac syntax check passes on valid Java file
         val javacOk = terminal.runCommand("javac DemoApp/app/src/main/java/com/example/demo/MainActivity.java")
         assertEquals(javacOk.output, 0, javacOk.code)
         assertTrue(javacOk.output.contains("Static syntax check passed"))
+
+        // Scaffold Kotlin project and verify kotlinc syntax check
+        val ktInit = terminal.runCommand("android init KtApp com.example.ktapp --kotlin")
+        assertEquals(ktInit.output, 0, ktInit.code)
+        val kotlincOk = terminal.runCommand("kotlinc KtApp/app/src/main/java/com/example/ktapp/MainActivity.kt")
+        assertEquals(kotlincOk.output, 0, kotlincOk.code)
+        assertTrue(kotlincOk.output.contains("Static syntax check passed"))
 
         // Offline apkbuild is honest and creates NO fake APK
         val apkOffline = terminal.runCommand("apkbuild debug DemoApp")
@@ -1060,13 +1089,15 @@ class ExampleRobolectricTest {
         assertTrue(apkOffline.output.contains("Play Policy"))
         assertTrue(projDir.walkTopDown().none { it.extension == "apk" })
 
-        // Break manifest XML and Java braces -> check catches both
+        // Break manifest XML, layout XML, and Java braces -> check catches all three
         java.io.File(projDir, "app/src/main/AndroidManifest.xml").writeText("<manifest><application></manifest>")
+        java.io.File(projDir, "app/src/main/res/layout/activity_main.xml").writeText("<LinearLayout><TextView></LinearLayout>")
         java.io.File(projDir, "app/src/main/java/com/example/demo/MainActivity.java")
             .writeText("package com.example.demo;\npublic class MainActivity { void broken() {\n")
         val checkBad = terminal.runCommand("android check DemoApp")
         assertEquals(1, checkBad.code)
-        assertTrue(checkBad.output.contains("invalid XML"))
+        assertTrue(checkBad.output.contains("AndroidManifest.xml: invalid XML"))
+        assertTrue(checkBad.output.contains("activity_main.xml: invalid XML"))
         assertTrue(checkBad.output.contains("unclosed '{'"))
 
         // Traversal is strictly blocked

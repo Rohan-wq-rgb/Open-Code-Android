@@ -443,8 +443,8 @@ class SandboxTerminalManager(
                 cmdName == "help" && args.isEmpty() -> {
                     SandboxExecResult(
                         0,
-                        "Built-in sandbox commands: pkg, python3, pip, node, curl, sqlite3, jq, ollama, java, javac, android, sdkmanager, gradle, apkbuild, zip, unzip, cd, pwd, which.\n" +
-                            "Run 'pkg list' to view packages, 'pkg install java android-sdk' to scaffold/validate Android apps & bridge APK builds via /agent or GitHub Actions.",
+                        "Built-in sandbox commands: pkg, python3, pip, node, npm, npx, curl, sqlite3, jq, ollama, java, javac, keytool, kotlin, kotlinc, android, sdkmanager, gradle, apkbuild, aapt2, d8, zipalign, apksigner, bundletool, adb, zip, unzip, cd, pwd, which.\n" +
+                            "Run 'pkg list' to view packages, 'pkg install java kotlin android-sdk' to scaffold/validate Android apps & bridge APK builds via /agent or GitHub Actions.",
                         false,
                         false,
                     )
@@ -460,6 +460,34 @@ class SandboxTerminalManager(
                 cmdName == "pkg" -> {
                     val r = toolkit.runPkgCommand(args)
                     SandboxExecResult(r.exitCode, r.output, false, false)
+                }
+                cmdName == "npm" || cmdName == "npx" -> {
+                    if (!toolkit.isInstalled("node")) {
+                        SandboxExecResult(
+                            127,
+                            "$cmdName is not installed yet.\nRun 'pkg install nodejs' (or 'pkg install npm' / 'pkg install node') to enable Node.js-compat + pure-JS npm in this sandbox.",
+                            false,
+                            false,
+                        )
+                    } else {
+                        val installer = com.example.domain.sandbox.NpmPackageInstaller(
+                            globalNodeModulesDir = toolkit.globalNodeModulesDir,
+                            manifestFile = File(File(context.filesDir, "sandbox_env"), "npm_manifest.json"),
+                            workingDir = workDir,
+                            sandboxRoot = rootSessionDir ?: workDir,
+                        )
+                        val r = if (cmdName == "npx") installer.resolveNpx(args) else installer.runNpm(args)
+                        if (r.scriptToRun != null) {
+                            val chain = executeChainString(r.scriptToRun, timeoutSec)
+                            val merged = buildString {
+                                if (r.output.isNotEmpty()) appendLine(r.output)
+                                if (chain.output.isNotEmpty()) append(chain.output)
+                            }
+                            SandboxExecResult(chain.code, merged, chain.timedOut, false, pendingActions = chain.actions)
+                        } else {
+                            SandboxExecResult(r.exitCode, r.output, false, false)
+                        }
+                    }
                 }
                 cmdName == "ollama" -> {
                     if (!toolkit.isInstalled("ollama")) {
@@ -495,13 +523,13 @@ class SandboxTerminalManager(
                     val pkg = toolkit.resolvePackageForCommand(cmdName)!!
                     val agentConnected = isRemoteAgentConnected()
                     val remoteExec = remoteAgentExecutor
-                    if ((pkg.id == "java" || pkg.id == "android-sdk") &&
+                    if (pkg.id in setOf("java", "kotlin", "android-sdk") &&
                         agentConnected &&
                         remoteExec != null &&
                         AndroidSdkHelper.isRemoteForwardable(cmdName, args)
                     ) {
                         val remoteCmd = AndroidSdkHelper.resolveRemoteCommandLine(cmdName, args, trimmedPart)
-                        val buildTimeout = if (cmdName in setOf("gradle", "gradlew", "./gradlew", "apkbuild")) 180 else timeoutSec.toInt()
+                        val buildTimeout = if (cmdName in setOf("gradle", "gradlew", "./gradlew", "apkbuild", "bundletool")) 180 else timeoutSec.toInt()
                         remoteExec(remoteCmd, buildTimeout)
                             ?: SandboxExecResult(1, "Remote /agent did not return a result.", false, false)
                     } else {
@@ -526,22 +554,21 @@ class SandboxTerminalManager(
             lastResult = lastResult.copy(pendingActions = collectedActions.toList())
         }
 
-        if (redirectInfo != null && lastResult.code == 0) {
+        if (redirectInfo != null) {
             val (append, outPath) = redirectInfo
             if (outPath == "/dev/null") {
                 return lastResult.copy(output = "")
             }
             val targetFile = resolveSafeDir(ensureSession(), outPath)
-            if (targetFile != null) {
-                targetFile.parentFile?.mkdirs()
-                val textToWrite = if (lastResult.output.isNotEmpty() && !lastResult.output.endsWith("\n")) {
-                    lastResult.output + "\n"
-                } else {
-                    lastResult.output
-                }
-                if (append) targetFile.appendText(textToWrite) else targetFile.writeText(textToWrite)
-                return lastResult.copy(output = "")
+                ?: return SandboxExecResult(1, "Permission denied: redirect path escapes sandbox: $outPath", false, false)
+            targetFile.parentFile?.mkdirs()
+            val textToWrite = if (lastResult.output.isNotEmpty() && !lastResult.output.endsWith("\n")) {
+                lastResult.output + "\n"
+            } else {
+                lastResult.output
             }
+            if (append) targetFile.appendText(textToWrite) else targetFile.writeText(textToWrite)
+            return lastResult.copy(output = "")
         }
 
         return lastResult
@@ -655,7 +682,8 @@ class SandboxTerminalManager(
         val root = (rootSessionDir ?: base).canonicalFile
         val tmpRoot = File(root, ".tmp")
         val raw = rawPath.trim()
-        val isTmpVirtual = raw == "/tmp" || raw.startsWith("/tmp/")
+        val isAlreadyInsideRoot = raw == root.path || raw.startsWith("${root.path}${File.separator}")
+        val isTmpVirtual = !isAlreadyInsideRoot && (raw == "/tmp" || raw.startsWith("/tmp/"))
         val expanded = raw
             .replace("\${HOME}", root.absolutePath)
             .replace("\$HOME", root.absolutePath)

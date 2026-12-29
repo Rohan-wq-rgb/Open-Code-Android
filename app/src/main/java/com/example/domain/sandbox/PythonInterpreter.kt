@@ -12,9 +12,10 @@ class PythonInterpreter(
     private val workingDir: File,
     private val sitePackagesDir: File,
     private val argv: List<String> = emptyList(),
+    private val sandboxRoot: File = workingDir,
 ) {
     private val out = StringBuilder()
-    private val stdlib = PythonStdlib(this, workingDir, sitePackagesDir, argv, out)
+    private val stdlib = PythonStdlib(this, workingDir, sitePackagesDir, argv, out, sandboxRoot)
     private var stepBudget = 500_000
     private var activeException: PyVal? = null
 
