@@ -36,7 +36,6 @@ import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
 import androidx.credentials.exceptions.GetCredentialUnsupportedException
 import androidx.credentials.exceptions.NoCredentialException
-import com.example.R
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.OcAccent
 import com.example.ui.theme.OcBg
@@ -135,11 +134,7 @@ fun attemptAutoSignIn(
         onUnauthenticated()
         return null
     }
-    val clientId = try {
-        activity.getString(R.string.default_web_client_id).takeIf { it.isNotBlank() }
-    } catch (_: Exception) {
-        null
-    } ?: run {
+    val clientId = resolveDefaultWebClientId(activity) ?: run {
         onUnauthenticated()
         return null
     }
@@ -188,11 +183,7 @@ fun onGoogleSignInClicked(
         onAuthError("Google Sign-In is unavailable on this device (Credential Manager missing). Use JSON Export/Import below.")
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id).takeIf { it.isNotBlank() }
-    } catch (_: Exception) {
-        null
-    }
+    val clientId = resolveDefaultWebClientId(context)
     if (clientId == null) {
         onAuthError("Google Sign-In configuration missing: default_web_client_id not found. Use JSON Export/Import below.")
         return
@@ -347,4 +338,12 @@ fun GoogleSignInButton(
             )
         }
     }
+}
+
+@Suppress("DiscouragedApi")
+private fun resolveDefaultWebClientId(context: Context): String? {
+    // Dynamic lookup keeps CI/open-source builds working when optional google-services.json is absent.
+    val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+    if (resId == 0) return null
+    return runCatching { context.getString(resId).takeIf { it.isNotBlank() } }.getOrNull()
 }
